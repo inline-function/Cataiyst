@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The catalyst mark, filling the adaptive icon. The 24-grid mark keeps its own
+     proportions: at 108dp the 1.9 stroke is the same 8% of the icon it was designed at,
+     and the launcher's circle mask leaves the mark's corners — which is why the spark
+     sits inside the C's opening, not outside it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- The mark sits at 60% of the canvas, centred: the launcher's circle mask keeps only
+         the inner ~66%, and a mark filling the full grid loses its corners to that mask. -->
+    <group
+        android:scaleX="0.6"
+        android:scaleY="0.6"
+        android:translateX="4.8"
+        android:translateY="4.8">
+        <!-- The C: an open arc, gap on the upper right where the spark sits. -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFF5C8A"
+            android:strokeWidth="1.9"
+            android:pathData="M 15.5 4.5 A 8 8 0 1 0 15.5 19.5 A 6.5 6.5 0 1 1 15.5 4.5" />
+        <!-- The spark: a four-point star at the opening — the drop it gives the reader. -->
+        <path
+            android:fillColor="#FFFF5C8A"
+            android:pathData="M 17.2 10.4 L 18.4 12.6 L 20.6 13.8 L 18.4 15.0 L 17.2 17.2 L 16.0 15.0 L 13.8 13.8 L 16.0 12.6 Z" />
+    </group>
+</vector>

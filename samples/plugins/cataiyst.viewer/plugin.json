@@ -1,0 +1,20 @@
+{
+  "id": "cataiyst.viewer",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "CSV 表格、JSON 结构树与字段表单，附带一个统计当前文件的命令。",
+  "permissions": ["workspace:read", "ui:tabs", "ui:commands"],
+  "contributes": {
+    "tabs": [
+      { "id": "table", "title": "表格", "match": "**/*.csv", "view": { "type": "table" } },
+      { "id": "tree", "title": "结构", "match": "**/*.json", "view": { "type": "tree" } },
+      { "id": "form", "title": "字段", "match": "**/*.json", "view": { "type": "form" } }
+    ],
+    "commands": [
+      { "id": "stats", "title": "统计当前文件", "run": "stats.js" }
+    ],
+    "keybindings": [
+      { "command": "stats", "key": "ctrl+shift+s" }
+    ]
+  }
+}

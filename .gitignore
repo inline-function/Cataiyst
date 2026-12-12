@@ -1,0 +1,20 @@
+# Build / machine-local
+.gradle/
+build/
+local.properties
+.idea/
+.kotlin/
+*.hprof
+
+# Never commit device or account state
+termux/
+
+# Local agent tooling, scratch output and debug captures
+.local-yarn/
+.qoder-credits/
+.zcode/
+.tmpbuild/
+tmpshots/
+
+# Large rootfs asset, fetched at build time
+app/src/main/assets/linux.tar

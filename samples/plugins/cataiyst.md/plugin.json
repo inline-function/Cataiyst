@@ -1,0 +1,23 @@
+{
+  "id": "cataiyst.md",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Markdown 语言支持：完整渲染标题、列表、表格、删除线、图片与代码块；编辑器保持源码视图，不提供字符补全。",
+  "permissions": ["workspace:read", "ui:tabs"],
+  "contributes": {
+    "tabs": [
+      {
+        "id": "preview",
+        "title": "MD 渲染",
+        "match": "**/*.md",
+        "view": { "type": "markdown" }
+      }
+    ],
+    "languages": [
+      {
+        "extensions": [".md", ".markdown"],
+        "highlight": "markdown"
+      }
+    ]
+  }
+}

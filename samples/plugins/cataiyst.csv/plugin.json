@@ -1,0 +1,24 @@
+{
+  "id": "cataiyst.csv",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "把 CSV 当表格打开：按行列对齐、只读预览，在“打开方式”里选用。",
+  "permissions": ["workspace:read", "ui:tabs", "ui:panels"],
+  "contributes": {
+    "tabs": [
+      {
+        "id": "table",
+        "title": "表格",
+        "match": "**/*.csv",
+        "view": { "type": "script", "entry": "table.js" }
+      }
+    ],
+    "panels": [
+      {
+        "id": "data",
+        "title": "数据",
+        "view": { "type": "text", "source": "static:在文件树里选一个 .csv，用「打开方式」里的「表格」查看。" }
+      }
+    ]
+  }
+}

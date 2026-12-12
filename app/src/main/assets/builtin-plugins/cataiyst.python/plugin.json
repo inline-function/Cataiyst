@@ -1,0 +1,53 @@
+{
+  "id": "cataiyst.python",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "内置 Python 支持：项目模板、运行/语法检查任务、Python 语言服务。随应用提供，不可停用或卸载。",
+  "appliesTo": ["python"],
+  "permissions": ["workspace:read", "ui:tabs"],
+  "contributes": {
+    "templates": [
+      {
+        "id": "python",
+        "title": "Python",
+        "badge": "Python 项目",
+        "accent": "green",
+        "description": "带 main.py、运行/语法检查任务，并在首次进入时准备 Python 环境与语言服务（补全、诊断）。",
+        "seed": {
+          "main.py": "def main():\n    print(\"Hello from Cataiyst\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+        },
+        "tasks": [
+          {
+            "id": "run",
+            "title": "运行",
+            "command": "python3 main.py"
+          },
+          {
+            "id": "check",
+            "title": "语法检查",
+            "command": "python3 -m compileall -q ."
+          }
+        ],
+        "runtime": {
+          "id": "python",
+          "version": "3.14",
+          "check": "python3 -c \"import sys; print(sys.version)\"",
+          "install": "bundled:rootfs"
+        }
+      }
+    ],
+    "languages": [
+      {
+        "extensions": [".py", ".pyw"],
+        "highlight": "python",
+        "lsp": {
+          "command": "python3",
+          "args": [
+            "-c",
+            "import sys; sys.path.insert(0, '/data/data/com.termux/files/usr/lib/cataiyst/pylsp'); from jedi_language_server.cli import cli; cli()"
+          ]
+        }
+      }
+    ]
+  }
+}

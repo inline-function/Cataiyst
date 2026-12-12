@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon's ground: the editor's own background role, so the mark sits on the same
+     surface a reader sees inside the app rather than a colour chosen for the grid. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FF12101A" />
+</shape>
