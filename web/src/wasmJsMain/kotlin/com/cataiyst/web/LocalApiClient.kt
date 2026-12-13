@@ -109,6 +109,35 @@ internal class LocalApiClient(private val baseUrl: String, private val token: St
         return body["ok"]?.jsonPrimitive?.booleanOrNull ?: false
     }
 
+    override suspend fun createEntry(projectId: String, path: String, dir: Boolean): Boolean {
+        val body = postJson("/v1/file/create", buildJsonObject {
+            put("project", projectId); put("path", path); if (dir) put("dir", true)
+        }) ?: return false
+        return body["ok"]?.jsonPrimitive?.booleanOrNull ?: true
+    }
+
+    override suspend fun deleteEntry(projectId: String, path: String): Boolean {
+        val body = postJson("/v1/file/delete", buildJsonObject {
+            put("project", projectId); put("path", path)
+        }) ?: return false
+        return body["ok"]?.jsonPrimitive?.booleanOrNull ?: true
+    }
+
+    override suspend fun renameEntry(projectId: String, path: String, name: String): Boolean {
+        val body = postJson("/v1/file/rename", buildJsonObject {
+            put("project", projectId); put("path", path); put("name", name)
+        }) ?: return false
+        return body["ok"]?.jsonPrimitive?.booleanOrNull ?: true
+    }
+
+    override suspend fun runScript(source: String): String? {
+        val body = postJson("/v1/script/run", buildJsonObject {
+            put("source", source)
+        }) ?: return null
+        return body["ok"]?.takeIf { it.jsonPrimitive.booleanOrNull == true }
+            ?.let { body["value"]?.jsonPrimitive?.contentOrNull }
+    }
+
     private suspend fun postJson(path: String, payload: JsonObject): JsonObject? {
         val url = if (token.isEmpty()) "$baseUrl$path" else "$baseUrl$path?token=${encode(token)}"
         val response = runCatching { post(url, payload.toString()).await() }.getOrNull() ?: return null

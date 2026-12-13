@@ -1773,7 +1773,7 @@ internal fun FileTab(
                     if (markdown) {
                         com.cataiyst.editor.completion.CompletionSource.None
                     } else {
-                        val words = DocumentWordsCompletion(current.document)
+                        val words = com.cataiyst.editor.completion.DocumentWordsCompletion(current.document)
                         if (lsp != null) LspCompletion(lsp, path, words) else words
                     }
                 },

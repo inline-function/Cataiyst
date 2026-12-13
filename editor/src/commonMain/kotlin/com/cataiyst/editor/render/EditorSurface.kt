@@ -1596,5 +1596,9 @@ private fun CaretLayer(
     }
 }
 
-/** Wall-clock milliseconds in common code; the JVM/Android and wasm targets both provide it. */
-private fun monotonicMillis(): Long = kotlin.time.TimeSource.Monotonic.markNow().elapsedNow().inWholeMilliseconds
+/** Monotonic milliseconds since the process started; the JVM/Android and wasm targets both
+ *  provide the clock. The mark is taken once, at load time: marking per call would always read
+ *  ~0 and every tap would look like the second half of a double tap. */
+private val monotonicBase = kotlin.time.TimeSource.Monotonic.markNow()
+
+private fun monotonicMillis(): Long = monotonicBase.elapsedNow().inWholeMilliseconds

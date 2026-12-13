@@ -1,7 +1,12 @@
 package com.cataiyst.web
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +58,7 @@ internal fun FindBar(
     controller: EditorController,
     onClose: () -> Unit,
     onJump: (DocumentRange) -> Unit,
+    onMatches: (List<DocumentRange>, Int) -> Unit = { _, _ -> },
 ) {
     var query by remember { mutableStateOf("") }
     var replacement by remember { mutableStateOf("") }
@@ -63,6 +71,9 @@ internal fun FindBar(
     val matches = remember(controller.document.revision, findQuery) {
         FindMatches.of(controller.document.text(), findQuery)
     }
+    // The highlight the surface draws and the hit this bar jumps to have to be the same hit,
+    // so the match list is published as soon as it is computed.
+    LaunchedEffect(matches, cursor) { onMatches(matches, cursor) }
     val scheme = MaterialTheme.colorScheme
 
     fun jumpTo(index: Int) {
@@ -147,15 +158,36 @@ private fun Field(value: String, placeholder: String, modifier: Modifier, onChan
 @Composable
 private fun Toggle(label: String, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    // A flag does not just recolour: it lifts a little (1.04) as the finger lands and the border
+    // follows the container in, so the state change reads as one motion.
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val container by animateColorAsState(
+        if (selected) scheme.primaryContainer else scheme.surface,
+        tween(140), label = "toggleContainer",
+    )
+    val content by animateColorAsState(
+        if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        tween(140), label = "toggleContent",
+    )
+    val border by animateColorAsState(
+        if (selected) scheme.primary else scheme.outlineVariant,
+        tween(140), label = "toggleBorder",
+    )
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        if (pressed) 1.04f else 1f, motionSpatial(), label = "toggleScale",
+    )
     Box(
         Modifier.size(28.dp).clip(RoundedCornerShape(4.dp))
-            .background(if (selected) scheme.primaryContainer else scheme.surface)
-            .clickable { onClick() },
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .background(container)
+            .border(1.dp, border, RoundedCornerShape(4.dp))
+            .clickable(interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Text(scriptAwareAnnotatedString(label),
             fontSize = 12.sp,
-            color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+            color = content,
         )
     }
 }

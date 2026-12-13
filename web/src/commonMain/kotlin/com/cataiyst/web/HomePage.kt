@@ -1,7 +1,12 @@
 package com.cataiyst.web
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,10 +67,18 @@ internal fun HomePage(
                 contentAlignment = Alignment.Center,
             ) { WebIconGlyph(WebIcon.Settings, tint = scheme.onSurface) }
         }
-        projects.forEach { project ->
+        projects.forEachIndexed { index, project ->
+            // A list enters as a wave, not a dump: each row waits one beat longer than the one
+            // above it, exactly the 26ms cadence the phone's lists keep.
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn(tween(durationMillis = 180, delayMillis = index * 26)) +
+                    slideInVertically(tween(durationMillis = 220, delayMillis = index * 26)) { it / 3 },
+            ) {
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
                     .background(scheme.surfaceContainerLow)
+                    .pressBounce(remember { MutableInteractionSource() })
                     .clickable { onOpen(project) }
                     .padding(start = Ui.l, end = Ui.xs, top = Ui.m, bottom = Ui.m),
                 verticalAlignment = Alignment.CenterVertically,
@@ -83,6 +97,7 @@ internal fun HomePage(
                     Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable { onOpenSettings() },
                     contentAlignment = Alignment.Center,
                 ) { WebIconGlyph(WebIcon.Settings, glyphSize = 22.dp, tint = scheme.onSurfaceVariant) }
+            }
             }
         }
     }

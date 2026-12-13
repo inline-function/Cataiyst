@@ -1,9 +1,29 @@
 package com.cataiyst.web
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -30,22 +51,36 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.cataiyst.design.AccentBar
 import com.cataiyst.design.CataiystColorScheme
 import com.cataiyst.design.FolderGlyph
@@ -60,6 +95,7 @@ import com.cataiyst.design.diffAddedColor
 import com.cataiyst.editor.action.EditorAction
 import com.cataiyst.editor.action.EditorActionHost
 import com.cataiyst.editor.model.DocumentRange
+import com.cataiyst.editor.render.EditorSurface
 import com.cataiyst.editor.state.EditorController
 import kotlinx.coroutines.launch
 
@@ -97,25 +133,51 @@ private fun Navigation(dark: Boolean, onToggleTheme: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(Unit) {
         client.projects()?.takeIf { it.isNotEmpty() }?.let { projects = it }
     }
-    when (val current = screen) {
-        Screen.Home -> HomePage(
-            projects = projects,
-            onOpen = { screen = Screen.Project(it.id) },
-            onOpenSettings = { screen = Screen.Settings },
-            onOpenPlugins = { screen = Screen.Plugins },
-        )
-        is Screen.Project -> ProjectShell(
-            client = client,
-            projectId = current.id,
-            projects = projects,
-            dark = dark,
-            onToggleTheme = onToggleTheme,
-            onBack = { screen = Screen.Home },
-        )
-        Screen.Settings -> StubPage("设置", onBack = { screen = Screen.Home })
-        Screen.Plugins -> StubPage("插件", onBack = { screen = Screen.Home })
+    // The page switch uses the theme's spring rather than a fixed tween: the same boundary that
+    // slides a tab slides a screen, one fifth of the width either way.
+    val travel = motionSpatial<IntOffset>()
+    val fade = motionEffects<Float>()
+    val quickTravel = motionFast<IntOffset>()
+    val quickFade = motionFastEffects<Float>()
+    AnimatedContent(
+        targetState = screen,
+        transitionSpec = {
+            val direction = if (screenOrder(targetState) >= screenOrder(initialState)) 1 else -1
+            (fadeIn(fade) + slideInHorizontally(travel) { direction * it / 5 }) togetherWith
+                (fadeOut(quickFade) + slideOutHorizontally(quickTravel) { -direction * it / 5 })
+        },
+        label = "screen",
+    ) { current ->
+        when (current) {
+            Screen.Home -> HomePage(
+                projects = projects,
+                onOpen = { screen = Screen.Project(it.id) },
+                onOpenSettings = { screen = Screen.Settings },
+                onOpenPlugins = { screen = Screen.Plugins },
+            )
+            is Screen.Project -> ProjectShell(
+                client = client,
+                projectId = current.id,
+                projects = projects,
+                dark = dark,
+                onToggleTheme = onToggleTheme,
+                onBack = { screen = Screen.Home },
+            )
+            Screen.Settings -> StubPage("设置", onBack = { screen = Screen.Home })
+            Screen.Plugins -> StubPage("插件", onBack = { screen = Screen.Home })
+        }
     }
 }
+
+/** Deeper screens are higher, so the travel direction follows the hierarchy like Android's nav. */
+private fun screenOrder(screen: Screen): Int = when (screen) {
+    Screen.Home -> 0
+    is Screen.Project -> 1
+    Screen.Settings, Screen.Plugins -> 2
+}
+
+/** A disk/buffer disagreement the autosave refused to resolve on its own. */
+private data class ConflictState(val path: String, val disk: String, val mine: String)
 
 private val panelTitles = listOf("诊断", "编译", "运行", "助手", "终端", "仓库", "大纲")
 
@@ -125,11 +187,31 @@ private fun ProjectShell(client: LocalApi, projectId: String, projects: List<Pro
     var rightPanelOpen by remember { mutableStateOf(true) }
     var selectedPanel by remember { mutableStateOf(0) }
     var openPath by remember { mutableStateOf("Main.kt") }
-    var readMode by remember { mutableStateOf(false) }
-    var locked by remember { mutableStateOf(false) }
-    var findVisible by remember { mutableStateOf(false) }
     var lastCommand by remember { mutableStateOf<String?>(null) }
-    var jump by remember { mutableStateOf<DocumentRange?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    // The tab the long-press menu is asking about, so a drag can be told from a reorganisation.
+    var tabMenuFor by remember { mutableStateOf<String?>(null) }
+    // The disk-side counterpart of every loaded buffer, so a save can tell "the file moved"
+    // from "the reader typed"; a conflict surfaces in the strip rather than being overwritten.
+    val savedTexts = remember { mutableStateMapOf<String, String>() }
+    var conflictFor by remember { mutableStateOf<ConflictState?>(null) }
+    var showDiskFor by remember { mutableStateOf<ConflictState?>(null) }
+    var tabsRestored by remember { mutableStateOf(false) }
+
+    // Per-file states, as Android's ProjectShell keeps them: the top bar's pen/eye is an input
+    // lock that never swaps pages, and the markdown capsule is the only thing that swaps reader
+    // and editor. Markdown opens reading, everything else opens editing.
+    val inputLocks = remember { mutableStateMapOf<String, Boolean>() }
+    val readModes = remember { mutableStateMapOf<String, Boolean>() }
+    val openTabs = remember { mutableStateListOf<String>() }
+
+    /** A command receipt goes to both owners: the run panel keeps the log, the toast keeps the eye. */
+    fun tell(what: String?) {
+        lastCommand = what
+        if (what != null) {
+            notice = what
+        }
+    }
 
     // One controller per path for the whole shell: the editor surface and the find strip read
     // and write the same buffer, so a replacement in the strip is what the surface draws.
@@ -164,23 +246,89 @@ private fun ProjectShell(client: LocalApi, projectId: String, projects: List<Pro
             if (text != null) {
                 files = files.map { if (it.path == current.path) it.copy(content = text) else it }
                 controllers[current.path] = EditorController(text)
+                savedTexts[current.path] = text
             }
         }
     }
     // Auto-save, mirroring the Android shell: stop typing 900ms, then write the buffer back.
-    // A failed write only surfaces in the notice row; the dirty mark (controller.isDirty) stays.
+    // The write is a read-compare-write: if the disk moved since the last load or save, the
+    // buffer does not silently win — the conflict strip asks, as the phone's does.
     androidx.compose.runtime.LaunchedEffect(entry?.path, controllers[openPath]?.document?.revision) {
         val current = entry ?: return@LaunchedEffect
         val ctrl = controllers[current.path] ?: return@LaunchedEffect
         if (!fromServer || !ctrl.document.isDirty) return@LaunchedEffect
         kotlinx.coroutines.delay(900)
-        val ok = client.writeText(projectId, current.path, ctrl.document.text())
-        if (ok) ctrl.document.markSaved() else lastCommand = "保存失败：${current.path}"
+        val text = ctrl.document.text()
+        val disk = client.text(projectId, current.path)
+        val baseline = savedTexts[current.path]
+        if (disk != null && baseline != null && disk != baseline) {
+            conflictFor = ConflictState(current.path, disk = disk, mine = text)
+        } else {
+            val ok = client.writeText(projectId, current.path, text)
+            if (ok) {
+                savedTexts[current.path] = text
+                ctrl.document.markSaved()
+            } else tell("保存失败：${current.path}")
+        }
     }
     val isMarkdown = openPath.endsWith(".md", ignoreCase = true)
-    val shownReadMode = isMarkdown && readMode
+    // Absent means "the file's own default": markdown reads, everything else edits.
+    val currentReading = readModes[openPath] ?: isMarkdown
+    val currentLocked = inputLocks[openPath] == true
+    val shownReadMode = isMarkdown && currentReading
     val project = projects.firstOrNull { it.id == projectId }
 
+    // The undo verbs are file verbs, so they read the active editor's own history; a verb that
+    // has nothing to do (or cannot, because the file is locked) greys to 35%, as on Android.
+    val canUndo = controller?.canUndo == true
+    val canRedo = controller?.canRedo == true
+    val undoEnabled = canUndo && !currentLocked
+    val redoEnabled = canRedo && !currentLocked
+
+    // The strip owns an order a long press can change; opening a path appends it.
+    androidx.compose.runtime.LaunchedEffect(openPath) {
+        if (openPath.isNotEmpty() && openTabs.none { it == openPath }) openTabs.add(openPath)
+    }
+
+    // The working set outlives a refresh, as Android's OpenTabsSession outlives the screen:
+    // paths only, never text, and a saved path that no longer exists is skipped, not resurrected.
+    androidx.compose.runtime.LaunchedEffect(files) {
+        if (tabsRestored) return@LaunchedEffect
+        val saved = TabsStorage.load() ?: return@LaunchedEffect
+        tabsRestored = true
+        val known = files.map { node: FileNode -> node.path }.toSet()
+        val restored = saved.paths.filter { it in known }
+        if (restored.isNotEmpty()) {
+            openTabs.clear()
+            openTabs.addAll(restored)
+            if (saved.active in known) openPath = saved.active
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(openTabs.toList(), openPath) {
+        TabsStorage.save(openTabs.toList(), openPath)
+    }
+
+    val menuTint by animateColorAsState(
+        if (filePanelOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        tween(160), label = "menuTint",
+    )
+    val panelTint by animateColorAsState(
+        if (rightPanelOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        tween(160), label = "panelTint",
+    )
+
+    // A notice is a receipt, not a panel: it names what ran and gets out of the way.
+    val travel = motionSpatial<IntOffset>()
+    val fade = motionEffects<Float>()
+    val quickFade = motionFastEffects<Float>()
+    androidx.compose.runtime.LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(2800)
+            notice = null
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         // Top bar: 40px circular buttons, 2px gaps, no labels (checklist §7).
         Row(
@@ -188,26 +336,46 @@ private fun ProjectShell(client: LocalApi, projectId: String, projects: List<Pro
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = { filePanelOpen = !filePanelOpen }, modifier = Modifier.size(40.dp)) {
-                WebIconGlyph(WebIcon.Menu, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                WebIconGlyph(WebIcon.Menu, tint = menuTint)
             }
             Text(scriptAwareAnnotatedString(project?.name ?: projectId),
                 modifier = Modifier.weight(1f).padding(horizontal = Ui.s),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 maxLines = 1,
             )
-            TopBarGlyph(onClick = { lastCommand = "撤销" }) { WebIconGlyph(WebIcon.Undo) }
-            TopBarGlyph(onClick = { lastCommand = "重做" }) { WebIconGlyph(WebIcon.Redo) }
-            TopBarGlyph(onClick = { locked = !locked; if (isMarkdown) readMode = locked }) {
-                if (locked) ReadGlyph() else WebIconGlyph(WebIcon.Edit)
+            TopBarGlyph(onClick = { if (controller != null && !currentLocked) controller.undo() }, enabled = undoEnabled) {
+                WebIconGlyph(WebIcon.Undo, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (undoEnabled) 1f else 0.35f))
             }
-            TopBarGlyph(onClick = { lastCommand = "运行"; selectedPanel = 2; rightPanelOpen = true }) {
-                WebIconGlyph(WebIcon.Play, tint = MaterialTheme.colorScheme.primary)
+            TopBarGlyph(onClick = { if (controller != null && !currentLocked) controller.redo() }, enabled = redoEnabled) {
+                WebIconGlyph(WebIcon.Redo, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (redoEnabled) 1f else 0.35f))
             }
-            TopBarGlyph(onClick = { rightPanelOpen = !rightPanelOpen }) { WebIconGlyph(WebIcon.Panel) }
+            TopBarGlyph(onClick = {
+                // The pen/eye never swaps pages: on a reader page it drops back to the editor,
+                // on the editor page it only toggles the input lock.
+                if (openPath.isEmpty()) return@TopBarGlyph
+                if (currentReading) {
+                    readModes[openPath] = false
+                    inputLocks[openPath] = false
+                } else {
+                    inputLocks[openPath] = !currentLocked
+                }
+            }) {
+                if (currentLocked || shownReadMode) ReadGlyph() else WebIconGlyph(WebIcon.Edit)
+            }
+            TopBarGlyph(onClick = { tell("运行"); selectedPanel = 2; rightPanelOpen = true }) {
+                WebIconGlyph(WebIcon.Play, tint = MaterialTheme.colorScheme.onSurface)
+            }
+            TopBarGlyph(onClick = { rightPanelOpen = !rightPanelOpen }) { WebIconGlyph(WebIcon.Panel, tint = panelTint) }
         }
 
         Row(Modifier.fillMaxSize()) {
-            if (filePanelOpen) {
+            // The left drawer docks rather than overlays on the desktop, but it still travels in
+            // from the edge it came from on the phone, so opening is one motion, not a snap.
+            AnimatedVisibility(
+                visible = filePanelOpen,
+                enter = slideInHorizontally(motionSpatial()) { -it } + fadeIn(motionEffects()),
+                exit = slideOutHorizontally(motionFast()) { -it } + fadeOut(motionFastEffects()),
+            ) {
                 FileTreePanel(
                     files = files,
                     openPath = openPath,
@@ -222,71 +390,144 @@ private fun ProjectShell(client: LocalApi, projectId: String, projects: List<Pro
                     },
                     onOpen = {
                         openPath = it
-                        readMode = it.endsWith(".md", ignoreCase = true)
-                        locked = readMode
+                        inputLocks[it] = false
+                    },
+                    onCreateEntry = { parent, name, dir ->
+                        val path = if (parent.isEmpty()) name else "$parent/$name"
+                        kotlinx.coroutines.MainScope().launch {
+                            val ok = if (fromServer) client.createEntry(projectId, path, dir) else true
+                            if (ok) {
+                                if (fromServer) client.files(projectId)?.let { files = it } else files = files + FileNode(path, dir)
+                                tell("已新建${if (dir) "目录" else "文件"}：$path")
+                            } else tell("新建失败：$path")
+                        }
+                    },
+                    onRenameEntry = { path, name ->
+                        val parent = path.substringBeforeLast('/', "")
+                        val renamed = if (parent.isEmpty()) name else "$parent/$name"
+                        kotlinx.coroutines.MainScope().launch {
+                            val ok = if (fromServer) client.renameEntry(projectId, path, name) else true
+                            if (ok) {
+                                if (fromServer) client.files(projectId)?.let { files = it } else files = files.map { if (it.path == path) FileNode(renamed, it.isDir, it.content) else it }
+                                tell("已重命名为：$renamed")
+                            } else tell("重命名失败：$path")
+                        }
+                    },
+                    onDeleteEntry = { path ->
+                        kotlinx.coroutines.MainScope().launch {
+                            val ok = if (fromServer) client.deleteEntry(projectId, path) else true
+                            if (ok) {
+                                if (fromServer) client.files(projectId)?.let { files = it } else files = files.filterNot { it.path == path || it.path.startsWith("$path/") }
+                                tell("已删除：$path")
+                            } else tell("删除失败：$path")
+                        }
                     },
                 )
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 Column(Modifier.fillMaxSize()) {
                     TabStrip(
-                        tabs = files.filter { !it.isDir && it.path == openPath }.map { it.path } +
-                            controllers.keys.filter { it != openPath }.toList(),
+                        tabs = openTabs,
                         active = openPath,
                         dirty = { path -> controllers[path]?.document?.isDirty == true },
-                        onSelect = { path ->
-                            openPath = path
-                            readMode = path.endsWith(".md", ignoreCase = true)
-                            locked = readMode
-                        },
+                        onSelect = { path -> openPath = path },
                         onClose = { path ->
+                            openTabs.remove(path)
                             controllers.remove(path)
-                            if (path == openPath) openPath = controllers.keys.firstOrNull() ?: ""
+                            if (path == openPath) openPath = openTabs.firstOrNull() ?: ""
                         },
+                        onLongPress = { path -> tabMenuFor = path },
                     )
-                    if (entry == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(scriptAwareAnnotatedString("从左侧选择文件"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } else {
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            if (shownReadMode) {
-                                MarkdownReader(entry.content)
-                            } else {
-                                EditorPane(
-                                    controller = controller!!,
-                                    path = entry.path,
-                                    locked = locked,
-                                    jump = jump,
-                                    isMarkdown = false,
-                                    reading = false,
-                                    onReadingChange = {},
-                                    hostRef = { lastCommand = it },
-                                    onFind = { findVisible = true },
-                                )
+                    // The body crossfades between files: a tab switch is a change of what the
+                    // reader is looking at, and a hard cut reads as the page having dropped work.
+                    AnimatedContent(
+                        targetState = openPath,
+                        transitionSpec = {
+                            val from = openTabs.indexOf(initialState)
+                            val to = openTabs.indexOf(targetState)
+                            val direction = when {
+                                from < 0 || to < 0 || from == to -> 0
+                                to > from -> 1
+                                else -> -1
                             }
-                            // The mode capsule belongs to the file page, not to the editor pane:
-                            // it stays in the corner while the reader is showing, as on Android.
-                            if (isMarkdown && shownReadMode) {
-                                ModeCapsule(
-                                    read = true,
-                                    onRead = {},
-                                    onEdit = { readMode = false; locked = false },
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = Ui.l, vertical = Ui.s),
-                                )
+                            (fadeIn(tween(160)) + slideInHorizontally(tween(210)) {
+                                if (direction == 0) 0 else direction * it / 10
+                            }) togetherWith (fadeOut(tween(120)) + slideOutHorizontally(tween(170)) {
+                                if (direction == 0) 0 else -direction * it / 12
+                            })
+                        },
+                        label = "fileBody",
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    ) { path ->
+                        val shown = files.firstOrNull { it.path == path && !it.isDir }
+                        if (shown == null) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(scriptAwareAnnotatedString("从左侧选择文件"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            Box(Modifier.fillMaxSize()) {
+                                // The only page swap in the shell: the markdown capsule moves the
+                                // reader in and out, and the travel mirrors where it is going.
+                                AnimatedContent(
+                                    targetState = isMarkdown && (readModes[path] ?: true),
+                                    transitionSpec = {
+                                        val towardReader = targetState
+                                        (fadeIn(tween(160)) + slideInHorizontally(tween(220)) {
+                                            if (towardReader) it / 10 else -it / 10
+                                        }) togetherWith (fadeOut(tween(120)) + slideOutHorizontally(tween(180)) {
+                                            if (towardReader) -it / 10 else it / 10
+                                        })
+                                    },
+                                    label = "mdPage",
+                                ) { reading ->
+                                    if (reading) {
+                                        MarkdownReader(shown.content)
+                                    } else {
+                                        EditorPane(
+                                            controller = controllers.getOrPut(path) { EditorController(shown.content) },
+                                            path = shown.path,
+                                            inputLocked = inputLocks[path] == true,
+                                            onReadingChange = { read ->
+                                                readModes[path] = read
+                                            },
+                                            hostRef = ::tell,
+                                            onSave = {
+                                                val current = files.firstOrNull { it.path == path && !it.isDir }
+                                                val ctrl = controllers[path]
+                                                if (fromServer && current != null && ctrl != null) {
+                                                    kotlinx.coroutines.MainScope().launch {
+                                                        val ok = client.writeText(projectId, current.path, ctrl.document.text())
+                                                        if (ok) {
+                                                            ctrl.document.markSaved()
+                                                            tell("已保存：${current.path}")
+                                                        } else tell("保存失败：${current.path}")
+                                                    }
+                                                } else tell("已保存")
+                                            },
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                                // The mode capsule belongs to the file page, not to either pane:
+                                // it stays in the corner through the swap, as on Android.
+                                if (path == openPath && openPath.endsWith(".md", ignoreCase = true)) {
+                                    ModeCapsule(
+                                        read = readModes[path] ?: true,
+                                        onRead = { readModes[path] = true },
+                                        onEdit = { readModes[path] = false; inputLocks[path] = false },
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = Ui.l, vertical = Ui.s),
+                                    )
+                                }
                             }
                         }
-                    }
-                    if (findVisible && !shownReadMode && controller != null) {
-                        FindBar(
-                            controller = controller,
-                            onClose = { findVisible = false },
-                            onJump = { jump = it },
-                        )
                     }
                 }
             }
-            if (rightPanelOpen) {
+            AnimatedVisibility(
+                visible = rightPanelOpen,
+                enter = slideInHorizontally(motionSpatial()) { it } + fadeIn(motionEffects()),
+                exit = slideOutHorizontally(motionFast()) { it } + fadeOut(motionFastEffects()),
+            ) {
                 RightDrawer(
                     selected = selectedPanel,
                     onSelect = { selectedPanel = it },
@@ -315,12 +556,139 @@ private fun ProjectShell(client: LocalApi, projectId: String, projects: List<Pro
             }
         }
     }
+
+        // A command's receipt, where the eye already is: it lands, and leaves on its own.
+        AnimatedVisibility(
+            visible = notice != null,
+            enter = fadeIn(fade) + scaleIn(motionSpatial(), initialScale = 0.88f) + slideInVertically(travel) { -it / 3 },
+            exit = fadeOut(quickFade),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = Ui.xl, start = Ui.m, end = Ui.m),
+        ) {
+            val text = notice ?: return@AnimatedVisibility
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                shape = RoundedCornerShape(Ui.m),
+                shadowElevation = 4.dp,
+            ) {
+                Text(scriptAwareAnnotatedString(text),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = Ui.m, vertical = Ui.xs),
+                )
+            }
+        }
+
+        // The conflict strip: a file that moved on disk is never silently overwritten. It sits
+        // bottom-left, away from the top edge's floating tools, with the same three answers
+        // the Android file page gives.
+        AnimatedVisibility(
+            visible = conflictFor != null,
+            enter = slideInVertically(motionSpatial()) { it / 2 } + fadeIn(motionEffects()),
+            exit = fadeOut(motionFastEffects()),
+            modifier = Modifier.align(Alignment.BottomStart).padding(Ui.m),
+        ) {
+            val conflict = conflictFor ?: return@AnimatedVisibility
+            val deltaLines = conflict.disk.lines().size - conflict.mine.lines().size
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                shape = RoundedCornerShape(Ui.m),
+                shadowElevation = 8.dp,
+            ) {
+                Column(Modifier.padding(Ui.m)) {
+                    Text(scriptAwareAnnotatedString(
+                        "${conflict.path} 在磁盘上被外部修改（${if (deltaLines >= 0) "+" else ""}$deltaLines 行）。",
+                    ), style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(Ui.xs)) {
+                        TextButton(onClick = { showDiskFor = conflict }) { Text(scriptAwareAnnotatedString("看磁盘版")) }
+                        TextButton(onClick = {
+                            controllers[conflict.path] = EditorController(conflict.disk)
+                            savedTexts[conflict.path] = conflict.disk
+                            conflictFor = null
+                            tell("已采用磁盘版本")
+                        }) { Text(scriptAwareAnnotatedString("采用磁盘")) }
+                        TextButton(onClick = {
+                            kotlinx.coroutines.MainScope().launch {
+                                val ok = client.writeText(projectId, conflict.path, conflict.mine)
+                                if (ok) {
+                                    savedTexts[conflict.path] = conflict.mine
+                                    controllers[conflict.path]?.document?.markSaved()
+                                    conflictFor = null
+                                    tell("已保留我的修改")
+                                } else tell("保存失败：${conflict.path}")
+                            }
+                        }) { Text(scriptAwareAnnotatedString("保留我的")) }
+                    }
+                }
+            }
+        }
+    }
+
+    // "What does the disk actually say" for a conflict, as a read-only peek before deciding.
+    showDiskFor?.let { conflict ->
+        AlertDialog(
+            onDismissRequest = { showDiskFor = null },
+            title = { Text(scriptAwareAnnotatedString("磁盘版本：${conflict.path}")) },
+            text = {
+                Text(scriptAwareAnnotatedString(conflict.disk),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 16,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            confirmButton = { TextButton(onClick = { showDiskFor = null }) { Text(scriptAwareAnnotatedString("关闭")) } },
+        )
+    }
+
+    // The tab's own menu, as Android's AlertDialog draws it: the long press reorganises, the
+    // tap switches. Closing here is the same close the strip's cross performs.
+    tabMenuFor?.let { path ->
+        val index = openTabs.indexOf(path)
+        AlertDialog(
+            onDismissRequest = { tabMenuFor = null },
+            title = { Text(scriptAwareAnnotatedString(path.substringAfterLast('/'))) },
+            text = {
+                Text(scriptAwareAnnotatedString("标签页是并列的工作对象；抽屉里的面板是全局单例。要切换就点一下，长按才会到这里。"))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    tabMenuFor = null
+                    openTabs.remove(path)
+                    controllers.remove(path)
+                    if (path == openPath) openPath = openTabs.firstOrNull() ?: ""
+                }) { Text(scriptAwareAnnotatedString("关闭此标签")) }
+            },
+            dismissButton = {
+                Row {
+                    if (index > 0) {
+                        TextButton(onClick = {
+                            tabMenuFor = null
+                            openTabs.removeAt(index)
+                            openTabs.add(index - 1, path)
+                        }) { Text(scriptAwareAnnotatedString("左移")) }
+                    }
+                    if (index in 0 until openTabs.lastIndex) {
+                        TextButton(onClick = {
+                            tabMenuFor = null
+                            openTabs.removeAt(index)
+                            openTabs.add(index + 1, path)
+                        }) { Text(scriptAwareAnnotatedString("右移")) }
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun TopBarGlyph(onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun TopBarGlyph(onClick: () -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
     Box(
-        Modifier.size(40.dp).clip(CircleShape).clickable { onClick() },
+        Modifier.size(40.dp).clip(CircleShape)
+            .pressBounce(interaction)
+            .clickable(interaction, indication = ripple(), enabled = enabled) { if (enabled) onClick() },
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -378,59 +746,139 @@ private fun ModeSegment(label: String, selected: Boolean, onClick: () -> Unit, g
 private fun EditorPane(
     controller: EditorController,
     path: String,
-    locked: Boolean,
-    jump: DocumentRange?,
-    isMarkdown: Boolean,
-    reading: Boolean,
+    inputLocked: Boolean,
     onReadingChange: (Boolean) -> Unit,
     hostRef: (String) -> Unit,
-    onFind: () -> Unit,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val host = remember(controller) { EditorActionHost(controller, LocalClipboard) }
     var revision by remember(controller) { mutableStateOf(0) }
+    var findOpen by remember(controller) { mutableStateOf(false) }
+    var findMatches by remember(controller) { mutableStateOf(emptyList<DocumentRange>()) }
+    var findCursor by remember(controller) { mutableStateOf(0) }
     androidx.compose.runtime.DisposableEffect(controller) {
         val listener: (com.cataiyst.editor.state.EditorEvent) -> Unit = { revision++ }
         controller.addListener(listener)
         onDispose { controller.removeListener(listener) }
     }
 
-    // A find hit is a caret move, not a separate selection model: the surface follows the caret.
-    androidx.compose.runtime.LaunchedEffect(jump) {
-        jump?.let { controller.setCaret(it.start); controller.setCaret(it.end, extend = true) }
-    }
-
-    val style = com.cataiyst.design.editorStyle(fontFamily = editorFontFamily())
+    val isMarkdown = path.endsWith(".md", ignoreCase = true) || path.endsWith(".markdown", ignoreCase = true)
     val scheme = MaterialTheme.colorScheme
+    // The kernel's own markdown colouring for md sources; nothing for code, as Android's
+    // LanguageRegistry is not wired here yet. Find hits paint over whichever base this is.
+    val baseSpans: com.cataiyst.editor.highlight.SpanSource =
+        if (isMarkdown) com.cataiyst.editor.markdown.markdownSpanSource(controller.document)
+        else com.cataiyst.editor.highlight.SpanSource.None
+    val spans = if (findOpen && findMatches.isNotEmpty()) {
+        com.cataiyst.editor.highlight.CompositeSpanSource(
+            listOf(
+                baseSpans,
+                com.cataiyst.editor.highlight.FindHighlightSource(
+                    findMatches, findCursor,
+                    scheme.primary.copy(alpha = 0.16f), scheme.primary.copy(alpha = 0.38f),
+                ),
+            ),
+        )
+    } else {
+        baseSpans
+    }
+    // Markdown gets no completion (the popup was moving the caret while punctuation was typed);
+    // code files keep the document-word source the Android shell uses without an LSP.
+    val completion = remember(controller, isMarkdown) {
+        if (isMarkdown) com.cataiyst.editor.completion.CompletionSource.None
+        else com.cataiyst.editor.completion.DocumentWordsCompletion(controller.document)
+    }
+    val selectionActions = if (inputLocked) emptyList() else com.cataiyst.editor.ui.rememberSelectionActions(controller)
+    val style = com.cataiyst.design.editorStyle(fontFamily = editorFontFamily())
 
-    Box(Modifier.fillMaxSize().background(style.background)) {
+    Box(modifier.fillMaxSize().background(style.background)) {
         Column(Modifier.fillMaxSize()) {
-        CodeEditor(controller = controller, readOnly = locked, revision = revision, path = path)
-        if (!locked) {
+        EditorSurface(
+            controller = controller,
+            style = style,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            spanSource = spans,
+            completionSource = completion,
+            blockSource = com.cataiyst.editor.structure.defaultBlockSource(),
+            selectionActions = selectionActions,
+            onMenuRequest = { selectionActions },
+            onAction = { action ->
+                when (action) {
+                    com.cataiyst.editor.action.EditorAction.Find -> { findOpen = true; true }
+                    com.cataiyst.editor.action.EditorAction.Save -> { onSave(); true }
+                    com.cataiyst.editor.action.EditorAction.Dismiss -> {
+                        if (findOpen) { findOpen = false; true } else false
+                    }
+                    else -> host.perform(action)
+                }
+            },
+            onShortcut = { event ->
+                // KeyMap owns the navigation keys; the command chords live here, as Android's
+                // ShortcutRegistry does, only smaller: the web shell has no configurable set.
+                val ctrl = event.isCtrlPressed || event.isMetaPressed
+                if (!ctrl) {
+                    false
+                } else {
+                    when (event.key) {
+                        androidx.compose.ui.input.key.Key.Z -> {
+                            if (event.isShiftPressed) { host.perform(com.cataiyst.editor.action.EditorAction.Redo); hostRef("重做") }
+                            else { host.perform(com.cataiyst.editor.action.EditorAction.Undo); hostRef("撤销") }
+                            true
+                        }
+                        androidx.compose.ui.input.key.Key.Y -> {
+                            host.perform(com.cataiyst.editor.action.EditorAction.Redo); hostRef("重做"); true
+                        }
+                        androidx.compose.ui.input.key.Key.F -> { findOpen = true; true }
+                        androidx.compose.ui.input.key.Key.S -> { onSave(); true }
+                        else -> false
+                    }
+                }
+            },
+            onActivate = com.cataiyst.editor.markdown.rememberMarkdownActivations(controller),
+            acceptsInput = !inputLocked,
+            elasticCaret = true,
+        )
+        // The symbol bar is the editor's furniture: it rides the surface's edge when the file is
+        // writable and folds away when it is not, rather than vanishing in a hard cut.
+        AnimatedVisibility(
+            visible = !inputLocked,
+            enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(160)) + fadeOut(tween(100)),
+        ) {
             SymbolBarRow(host = host, controller = controller, onAction = hostRef)
         }
+        // The caret's address, right-aligned where the reader's eye already rests. The verbs
+        // live in the top bar (and in Ctrl+Z/Y/F/S), so nothing else does here.
         Row(
-            Modifier.fillMaxWidth().padding(Ui.s),
-            horizontalArrangement = Arrangement.spacedBy(Ui.s),
+            Modifier.fillMaxWidth().padding(horizontal = Ui.s, vertical = Ui.xs),
         ) {
-            TextButton(onClick = { host.perform(EditorAction.Undo); hostRef("撤销") }) { Text(scriptAwareAnnotatedString("撤销")) }
-            TextButton(onClick = { host.perform(EditorAction.Redo); hostRef("重做") }) { Text(scriptAwareAnnotatedString("重做")) }
-            TextButton(onClick = onFind) { Text(scriptAwareAnnotatedString("查找")) }
             Box(Modifier.weight(1f)) {}
-            Text(scriptAwareAnnotatedString("Ln ${controller.caretLine + 1}, Col ${controller.caretColumn + 1}${if (locked) " · 已锁定" else ""}"),
+            Text(scriptAwareAnnotatedString("Ln ${controller.caretLine + 1}, Col ${controller.caretColumn + 1}${if (inputLocked) " · 已锁定" else ""}"),
                 color = scheme.onSurfaceVariant,
                 fontSize = 12.sp,
             )
         }
         }
-        // The mode switch floats in the file page's corner, as on Android: the top bar's pen/eye
-        // only locks input, and this capsule is the thing that swaps reader and editor.
-        if (isMarkdown) {
-            ModeCapsule(
-                read = reading,
-                onRead = { onReadingChange(true) },
-                onEdit = { onReadingChange(false) },
-                modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(horizontal = Ui.l, vertical = Ui.s),
-            )
+        // The find strip floats at the bottom of the pane, over the furniture row, and the hits it
+        // publishes are the hits the surface paints: one match list, two readers.
+        if (findOpen && !inputLocked) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(Ui.s)
+                    .shadow(10.dp, RoundedCornerShape(16.dp)),
+            ) {
+                FindBar(
+                    controller = controller,
+                    onClose = { findOpen = false },
+                    onJump = { range ->
+                        controller.setCaret(range.start)
+                        controller.setCaret(range.end, extend = true)
+                    },
+                    onMatches = { matched, cursor -> findMatches = matched; findCursor = cursor },
+                )
+            }
         }
     }
 }
@@ -488,22 +936,33 @@ private fun RightDrawer(
                 Modifier.fillMaxWidth().padding(end = Ui.m),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier.weight(1f).padding(start = Ui.l, end = Ui.s),
+                val strip = rememberLazyListState()
+                LaunchedEffect(selected) { strip.animateScrollToItem(selected) }
+                LazyRow(
+                    state = strip,
+                    modifier = Modifier.weight(1f).padding(start = Ui.l, end = Ui.s),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    panelTitles.forEachIndexed { index, title ->
+                    itemsIndexed(panelTitles) { index, title ->
                         val active = index == selected
+                        val background by animateColorAsState(
+                            if (active) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                            tween(160), label = "panelChip",
+                        )
+                        val content by animateColorAsState(
+                            if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                            tween(160), label = "panelChipContent",
+                        )
                         Box(
                             Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                                .background(if (active) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                                .background(background)
                                 .clickable { onSelect(index) },
                             contentAlignment = Alignment.Center,
                         ) {
                             WebIconGlyph(
                                 panelIcon(index),
                                 glyphSize = 24.dp,
-                                tint = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                tint = content,
                             )
                         }
                     }
@@ -532,14 +991,26 @@ private fun RightDrawer(
                 )
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Ui.l)) {
-            when (selected) {
-                0 -> PanelDiagnostics(uiTabs)
-                1 -> PanelBuild(running = execRunning, onRunExec = onRunExec)
-                2 -> PanelRun(lastCommand, running = execRunning, onRunExec = onRunExec)
-                3 -> PanelAssistant()
-                4 -> PanelTerminal(terminalLines, execRunning)
-                5 -> PanelRepo(git)
-                else -> PanelOutline(currentText)
+            // A page change travels horizontally like the phone's drawer: the direction follows
+            // the strip's own order, so left and right are not the same animation played backwards.
+            AnimatedContent(
+                targetState = selected,
+                transitionSpec = {
+                    val direction = if (targetState >= initialState) 1 else -1
+                    (slideInHorizontally(tween(210)) { direction * it / 5 } + fadeIn(tween(160))) togetherWith
+                        (slideOutHorizontally(tween(170)) { -direction * it / 5 } + fadeOut(tween(120)))
+                },
+                label = "panelPage",
+            ) { page ->
+                when (page) {
+                    0 -> PanelDiagnostics(uiTabs)
+                    1 -> PanelBuild(running = execRunning, onRunExec = onRunExec)
+                    2 -> PanelRun(lastCommand, running = execRunning, onRunExec = onRunExec)
+                    3 -> PanelAssistant()
+                    4 -> PanelTerminal(terminalLines, execRunning, onRunExec)
+                    5 -> PanelRepo(git)
+                    else -> PanelOutline(currentText)
+                }
             }
             }
         }
@@ -655,8 +1126,20 @@ private fun PanelAssistant() {
 }
 
 @Composable
-private fun PanelTerminal(lines: List<String> = emptyList(), running: Boolean = false) {
+private fun PanelTerminal(lines: List<String> = emptyList(), running: Boolean = false, onRunExec: (String) -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
+    var command by remember { mutableStateOf("") }
+    // The terminal's status pulse: 900ms linear in and out, one of the shell's three allowed
+    // infinite animations (thinking dots and refresh spin are the other two).
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "termPulse")
+    val pulseAlpha by pulse.animateFloat(
+        0.35f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "pulseAlpha",
+    )
     ToolCard {
         Text(scriptAwareAnnotatedString("终端"), style = MaterialTheme.typography.titleMedium)
         Column(Modifier.background(scheme.surfaceContainerLowest).padding(Ui.m)) {
@@ -666,7 +1149,32 @@ private fun PanelTerminal(lines: List<String> = emptyList(), running: Boolean = 
             } else {
                 lines.forEach { line -> Text(scriptAwareAnnotatedString(line), fontSize = 12.sp, color = scheme.onSurface) }
             }
-            if (running) Text(scriptAwareAnnotatedString("执行中…"), fontSize = 12.sp, color = SuccessColor())
+            if (running) Text(scriptAwareAnnotatedString("执行中…"), fontSize = 12.sp, color = SuccessColor().copy(alpha = pulseAlpha))
+            // The command line: Enter runs through the service's exec, exactly one command per
+            // trip, because that is all the loopback API promises.
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = Ui.xs)) {
+                Text(scriptAwareAnnotatedString("$ "), fontSize = 12.sp, color = scheme.primary)
+                androidx.compose.foundation.text.BasicTextField(
+                    value = command,
+                    onValueChange = { command = it },
+                    singleLine = true,
+                    enabled = !running,
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        color = scheme.onSurface,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    cursorBrush = SolidColor(scheme.primary),
+                    modifier = Modifier.weight(1f)
+                        .onKeyEvent { event ->
+                            if (event.type == androidx.compose.ui.input.key.KeyEventType.KeyUp && event.key == Key.Enter && command.isNotBlank()) {
+                                onRunExec(command.trim())
+                                command = ""
+                                true
+                            } else false
+                        },
+                )
+            }
         }
     }
 }
@@ -729,7 +1237,7 @@ private fun panelIcon(index: Int): WebIcon = when (index) {
 /**
  * The tab strip, as Android draws it: one row per open tab on surfaceContainerLow, the selected
  * tab on surfaceContainerHigh with primary content, a document glyph, the (dirty-marked) label
- * and a close target.
+ * and a close target. A long press opens the reorganisation menu rather than dragging the tab.
  */
 @Composable
 private fun TabStrip(
@@ -738,20 +1246,46 @@ private fun TabStrip(
     dirty: (String) -> Boolean,
     onSelect: (String) -> Unit,
     onClose: (String) -> Unit,
+    onLongPress: (String) -> Unit = {},
 ) {
     if (tabs.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().background(scheme.surfaceContainerLow)
-            .horizontalScroll(rememberScrollState()),
+    val strip = rememberLazyListState()
+    // A selected tab is scrolled into view the same way the phone's strip does it.
+    LaunchedEffect(active) {
+        val index = tabs.indexOfFirst { it == active }
+        if (index >= 0) strip.animateScrollToItem(index)
+    }
+    LazyRow(
+        state = strip,
+        modifier = Modifier.fillMaxWidth().background(scheme.surfaceContainerLow),
     ) {
-        tabs.forEach { path ->
+        items(tabs, key = { it }) { path ->
             val selected = path == active
-            val content = if (selected) scheme.primary else scheme.onSurfaceVariant
+            val interaction = remember(path) { MutableInteractionSource() }
+            val content by animateColorAsState(
+                if (selected) scheme.primary else scheme.onSurfaceVariant,
+                tween(160), label = "tabContent",
+            )
+            val background by animateColorAsState(
+                if (selected) scheme.surfaceContainerHigh else Color.Transparent,
+                tween(160), label = "tabBackground",
+            )
             Row(
-                Modifier.background(if (selected) scheme.surfaceContainerHigh else Color.Transparent)
+                Modifier
+                    .animateItem(
+                        fadeInSpec = tween(durationMillis = 180, delayMillis = 26),
+                        fadeOutSpec = tween(120),
+                    )
+                    .background(background)
                     .clip(RoundedCornerShape(topEnd = Ui.m, bottomEnd = Ui.m))
-                    .clickable { onSelect(path) }
+                    .pressBounce(interaction, pressedScale = 0.94f)
+                    .combinedClickable(
+                        interactionSource = interaction,
+                        indication = ripple(),
+                        onClick = { onSelect(path) },
+                        onLongClick = { onLongPress(path) },
+                    )
                     .padding(start = Ui.m, end = Ui.s, top = Ui.s, bottom = Ui.s),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Ui.xs),
